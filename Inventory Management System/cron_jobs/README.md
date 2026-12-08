@@ -169,6 +169,9 @@ It uses a consistent InnoDB snapshot and refuses to run if a base table uses a
 different storage engine. Avoid schema changes while the dump is running. The
 database account must have permission to read all objects, including routines,
 events and triggers; failures are reported instead of accepting a partial dump.
+If MariaDB refuses to list events because its scheduler is disabled, the job
+omits the events option only after `mysql.event` confirms the database has no
+events. If that check fails or finds events, the backup stops.
 
 Before the first upload, deploy the updated `drive_receiver.gs` to the existing
 Apps Script web app as a new deployment version. Keep the existing URL and

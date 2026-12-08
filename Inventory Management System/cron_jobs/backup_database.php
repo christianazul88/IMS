@@ -116,6 +116,18 @@ if (isset($options['upload-only'])) {
     $stmt->execute();
     if ($row = $stmt->get_result()->fetch_assoc()) throw new RuntimeException('Cannot guarantee a consistent backup: non-InnoDB table ' . $row['TABLE_NAME']);
     $stmt->close();
+    $dumpEvents = true;
+    try {
+        $conn->query('SHOW EVENTS')->free();
+    } catch (mysqli_sql_exception $error) {
+        // Some MariaDB installations cannot list events while the scheduler is
+        // disabled. Never omit them unless the underlying system table proves
+        // that this database has none; lack of permission is a hard failure.
+        if ((int) $error->getCode() !== 1577) throw $error;
+        $events = $conn->query('SELECT COUNT(*) AS event_count FROM mysql.event WHERE db = DATABASE()')->fetch_assoc();
+        if ((int) $events['event_count'] !== 0) throw new RuntimeException('The event scheduler prevents listing existing database events; a complete backup is not possible.');
+        $dumpEvents = false;
+    }
     $conn->close();
 
     $dump = getenv('IMS_MYSQLDUMP') ?: (PHP_OS_FAMILY === 'Windows' ? 'C:/xampp/mysql/bin/mysqldump.exe' : 'mysqldump');
@@ -126,7 +138,7 @@ if (isset($options['upload-only'])) {
     $environment = getenv();
     $environment['MYSQL_PWD'] = DB_PASSWORD; // Do not expose the password on the command line or in a file.
     $command = [$dump, '--no-defaults', '--host=' . DB_SERVER, '--user=' . DB_USERNAME,
-        '--single-transaction', '--quick', '--skip-lock-tables', '--routines', '--events', '--triggers',
+        '--single-transaction', '--quick', '--skip-lock-tables', '--routines', $dumpEvents ? '--events' : '--skip-events', '--triggers',
         '--hex-blob', '--default-character-set=utf8mb4', '--databases', $database];
     $pipes = [];
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $errorFile, 'w']], $pipes, __DIR__, $environment, ['bypass_shell' => true]);
