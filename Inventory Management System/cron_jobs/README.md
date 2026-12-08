@@ -159,3 +159,64 @@ For a local CSV-only test, add `--local-only` and optionally
 `--output-dir=/path/to/directory`. Review `/var/lib/ims-daily-reports/ending_inventory.log`
 for scheduled-run output and errors. Uploading failures leave the saved CSVs
 available for `--upload-only` retries.
+
+## Full database backups
+
+`backup_database.php` reads the same root `.env` as the application, and uses
+`mysqldump` to save the configured database, including its schema, data,
+views, triggers, stored routines and events, as a compressed `.sql.gz` file.
+It uses a consistent InnoDB snapshot and refuses to run if a base table uses a
+different storage engine. Avoid schema changes while the dump is running. The
+database account must have permission to read all objects, including routines,
+events and triggers; failures are reported instead of accepting a partial dump.
+
+Before the first upload, deploy the updated `drive_receiver.gs` to the existing
+Apps Script web app as a new deployment version. Keep the existing URL and
+`IMS_REPORT_SECRET`. The machine running the job also needs the existing private
+`upload.json` in `IMS_REPORT_DIR`, as described above. Backups go directly in
+the shared folder linked above, so everyone with access to that folder may be
+able to access the complete database. Backups are not encrypted and are not
+automatically deleted. Files larger than 10 MiB are uploaded in numbered 10 MiB
+parts followed by a JSON manifest containing their order, sizes and SHA-256
+checksums. An upload is complete only after the manifest has been uploaded.
+Retrying the same local file reuses identical parts and does not overwrite them.
+
+On Windows, run:
+
+```powershell
+C:\xampp\php\php.exe "C:\xampp\htdocs\IMS\Inventory Management System\cron_jobs\backup_database.php"
+```
+
+On the VPS, set `IMS_REPORT_DIR` as for the reports and invoke the script with
+`/opt/lampp/bin/php`. Set `IMS_MYSQLDUMP` if `mysqldump` is not in the PATH.
+The script is not scheduled automatically. By default, it also retains each
+backup in the private `database-backups` subdirectory of `IMS_REPORT_DIR`.
+On Windows the default report directory is `C:/xampp/IMS-private/IMS-daily-reports`;
+on Linux it is `~/.local/share/ims-daily-reports`. Set `IMS_BACKUP_DIR` or use
+`--output-dir=DIR` to choose a private local destination. Backups can contain
+password hashes and customer information; keep the directory outside the web
+root and restrict its OS permissions.
+
+For a local-only test, add `--local-only`. If the upload fails, the backup is
+retained and can be retried without making a new dump:
+
+```powershell
+C:\xampp\php\php.exe "C:\xampp\htdocs\IMS\Inventory Management System\cron_jobs\backup_database.php" --upload-only="C:\path\to\database_backup_YYYYMMDD_HHMMSS_hex.sql.gz"
+```
+
+Each file has a unique name. A retry verifies its SHA-256 checksum against any
+existing file of that name and never overwrites an older backup. The SQL dump
+contains `CREATE DATABASE` and `USE` statements; restore only to an appropriate
+MySQL/MariaDB server after reviewing the target and taking a current backup.
+For a split backup, download the manifest and every numbered part, check their
+sizes and SHA-256 hashes against the manifest, concatenate the parts in numeric
+order to reconstruct the `.sql.gz`, and check its SHA-256 against the manifest
+before decompressing and restoring it. Alternatively, put all downloaded
+parts beside the manifest and use the included verifier and assembler:
+
+```powershell
+C:\xampp\php\php.exe "C:\xampp\htdocs\IMS\Inventory Management System\cron_jobs\assemble_database_backup.php" "C:\path\to\database_backup_YYYYMMDD_HHMMSS_hex.sql.gz.manifest.json" "C:\private\restored-backup.sql.gz"
+```
+
+This command checks every part and the complete archive, and refuses to replace
+an existing output. It assembles the file only; it does not import the database.

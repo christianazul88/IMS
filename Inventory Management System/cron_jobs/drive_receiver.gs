@@ -22,6 +22,7 @@ function doPost(e) {
     if (request.signature !== expected) throw new Error('Unauthorized');
 
     const report = JSON.parse(request.payload);
+    if (report.type === 'database_backup') return receiveDatabaseBackup(report, json, lock);
     // Accept the prior PHP uploader's .csv request name during VPS rollout.
     // The Drive artifact is always a formatted .xlsx workbook.
     const nameMatch = /^(inbound|outbound|barcode_history)_(\d{4}-\d{2}-\d{2})\.(?:csv|xlsx)$/.exec(report.name || '');
@@ -74,6 +75,41 @@ function doPost(e) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+// Backups are kept as separate immutable files in the requested parent folder.
+// Retrying an interrupted response succeeds only if the stored bytes match.
+function receiveDatabaseBackup(report, json, lock) {
+  const folderId = '1FG7fL_0EqiExd92K4MQKOUioFftiz9Z1';
+  if (!/^database_backup_\d{8}_\d{6}_[a-f0-9]{12}\.sql\.gz(?:\.part\d{6}|\.manifest\.json)?$/.test(report.name || '') ||
+      typeof report.data !== 'string' || !/^[a-f0-9]{64}$/.test(report.sha256 || '') ||
+      !Number.isInteger(report.size) || report.size < 1 || report.size > 20 * 1024 * 1024 ||
+      report.data.length > 4 * Math.ceil((20 * 1024 * 1024) / 3)) {
+    throw new Error('Invalid database backup');
+  }
+  const mimeType = /\.manifest\.json$/.test(report.name) ? 'application/json' :
+    /\.part\d{6}$/.test(report.name) ? 'application/octet-stream' : 'application/gzip';
+  const bytes = Utilities.base64Decode(report.data);
+  const digest = data => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, data)
+    .map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
+  if (bytes.length !== report.size || digest(bytes) !== report.sha256) throw new Error('Backup checksum mismatch');
+  lock.waitLock(30000);
+  const folder = DriveApp.getFolderById(folderId);
+  const matches = folder.getFilesByName(report.name);
+  let file;
+  if (matches.hasNext()) {
+    file = matches.next();
+    if (matches.hasNext() || file.getSize() !== report.size || digest(file.getBlob().getBytes()) !== report.sha256) {
+      throw new Error('A different file already uses this backup name');
+    }
+  } else {
+    file = folder.createFile(Utilities.newBlob(bytes, mimeType, report.name));
+    if (file.getSize() !== report.size || digest(file.getBlob().getBytes()) !== report.sha256) {
+      throw new Error('Stored backup checksum mismatch');
+    }
+  }
+  return json({ok: true, id: file.getId(), name: report.name, size: report.size,
+    sha256: report.sha256, mimeType: mimeType, folder: folderId});
 }
 
 function createWorkbookBlob(kind, fileName, table) {
