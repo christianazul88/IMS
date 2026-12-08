@@ -128,6 +128,21 @@ if (isset($options['upload-only'])) {
         if ((int) $events['event_count'] !== 0) throw new RuntimeException('The event scheduler prevents listing existing database events; a complete backup is not possible.');
         $dumpEvents = false;
     }
+    $dumpRoutines = true;
+    try {
+        $escapedDatabase = $conn->real_escape_string($database);
+        foreach (['FUNCTION', 'PROCEDURE'] as $type) {
+            $conn->query("SHOW $type STATUS WHERE Db = '" . $escapedDatabase . "'")->free();
+        }
+    } catch (mysqli_sql_exception $error) {
+        // An outdated MariaDB mysql.proc table can block SHOW STATUS. The
+        // routines may be omitted only if that table can be read and is empty
+        // for the selected database.
+        if ((int) $error->getCode() !== 1558) throw $error;
+        $routines = $conn->query('SELECT COUNT(*) AS routine_count FROM mysql.proc WHERE db = DATABASE()')->fetch_assoc();
+        if ((int) $routines['routine_count'] !== 0) throw new RuntimeException('The routines system table prevents listing existing database routines; a complete backup is not possible.');
+        $dumpRoutines = false;
+    }
     $conn->close();
 
     $dump = getenv('IMS_MYSQLDUMP') ?: (PHP_OS_FAMILY === 'Windows' ? 'C:/xampp/mysql/bin/mysqldump.exe' : 'mysqldump');
@@ -138,7 +153,7 @@ if (isset($options['upload-only'])) {
     $environment = getenv();
     $environment['MYSQL_PWD'] = DB_PASSWORD; // Do not expose the password on the command line or in a file.
     $command = [$dump, '--no-defaults', '--host=' . DB_SERVER, '--user=' . DB_USERNAME,
-        '--single-transaction', '--quick', '--skip-lock-tables', '--routines', $dumpEvents ? '--events' : '--skip-events', '--triggers',
+        '--single-transaction', '--quick', '--skip-lock-tables', $dumpRoutines ? '--routines' : '--skip-routines', $dumpEvents ? '--events' : '--skip-events', '--triggers',
         '--hex-blob', '--default-character-set=utf8mb4', '--databases', $database];
     $pipes = [];
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $errorFile, 'w']], $pipes, __DIR__, $environment, ['bypass_shell' => true]);

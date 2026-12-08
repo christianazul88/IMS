@@ -172,6 +172,8 @@ events and triggers; failures are reported instead of accepting a partial dump.
 If MariaDB refuses to list events because its scheduler is disabled, the job
 omits the events option only after `mysql.event` confirms the database has no
 events. If that check fails or finds events, the backup stops.
+Similarly, if an outdated MariaDB routines table blocks routine listing, the
+job skips routines only when `mysql.proc` confirms that the database has none.
 
 Before the first upload, deploy the updated `drive_receiver.gs` to the existing
 Apps Script web app as a new deployment version. Keep the existing URL and
