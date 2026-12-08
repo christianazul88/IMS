@@ -180,8 +180,8 @@ Apps Script web app as a new deployment version. Keep the existing URL and
 `IMS_REPORT_SECRET`. The machine running the job also needs the existing private
 `upload.json` in `IMS_REPORT_DIR`, as described above. Backups go directly in
 the shared folder linked above, so everyone with access to that folder may be
-able to access the complete database. Backups are not encrypted and are not
-automatically deleted. Files larger than 10 MiB are uploaded in numbered 10 MiB
+able to access the complete database. Backups are not encrypted. Files larger
+than 10 MiB are uploaded in numbered 10 MiB
 parts followed by a JSON manifest containing their order, sizes and SHA-256
 checksums. An upload is complete only after the manifest has been uploaded.
 Retrying the same local file reuses identical parts and does not overwrite them.
@@ -194,8 +194,23 @@ C:\xampp\php\php.exe "C:\xampp\htdocs\IMS\Inventory Management System\cron_jobs\
 
 On the VPS, set `IMS_REPORT_DIR` as for the reports and invoke the script with
 `/opt/lampp/bin/php`. Set `IMS_MYSQLDUMP` if `mysqldump` is not in the PATH.
-The script is not scheduled automatically. By default, it also retains each
-backup in the private `database-backups` subdirectory of `IMS_REPORT_DIR`.
+On the VPS, the separately installed cron entry runs the backup at 03:00
+Asia/Manila daily, starting December 12, 2026, with `--retention`. After a new
+backup has uploaded and its parts have been verified, this permanently deletes
+matching Drive backups dated three calendar days earlier or older and deletes
+the corresponding old local backup archives. For example, a December 15 run
+removes backups dated December 12 or earlier. It never deletes existing backups
+when the new upload fails. The Drive receiver needs the Google Drive advanced
+service v3 enabled to perform permanent deletion. Backups are not recoverable
+from Drive Trash after this cleanup. Manual runs without `--retention`, including
+`--local-only` and `--upload-only`, do not perform retention cleanup.
+The cron entry invokes the private copy at
+`/var/lib/ims-daily-reports/database_backup_schedule.sh`; after deploying an
+updated `database_backup_schedule.sh`, install it there as `imsreports` with
+mode `0700` so the scheduled job uses the current version.
+
+By default, the script saves each backup in the private `database-backups`
+subdirectory of `IMS_REPORT_DIR`.
 On Windows the default report directory is `C:/xampp/IMS-private/IMS-daily-reports`;
 on Linux it is `~/.local/share/ims-daily-reports`. Set `IMS_BACKUP_DIR` or use
 `--output-dir=DIR` to choose a private local destination. Backups can contain

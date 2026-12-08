@@ -9,21 +9,24 @@ set_exception_handler(function (Throwable $e): void {
     exit(1);
 });
 
-$options = getopt('', ['local-only', 'upload-only:', 'output-dir:', 'help']);
+$options = getopt('', ['local-only', 'upload-only:', 'output-dir:', 'retention', 'help']);
 if (isset($options['help'])) {
-    echo "Usage: php backup_database.php [--local-only] [--output-dir=DIR]\n";
+    echo "Usage: php backup_database.php [--local-only | --retention] [--output-dir=DIR]\n";
     echo "       php backup_database.php --upload-only=PATH\n";
     exit(0);
 }
 if (isset($options['upload-only']) && (isset($options['local-only']) || isset($options['output-dir']))) {
     throw new InvalidArgumentException('--upload-only cannot be combined with --local-only or --output-dir.');
 }
+if (isset($options['retention']) && (isset($options['local-only']) || isset($options['upload-only']))) {
+    throw new InvalidArgumentException('--retention requires a new backup and a successful Drive upload.');
+}
 $reportDir = getenv('IMS_REPORT_DIR') ?: (PHP_OS_FAMILY === 'Windows'
     ? 'C:/xampp/IMS-private/IMS-daily-reports'
     : rtrim(getenv('HOME') ?: sys_get_temp_dir(), '/\\') . '/.local/share/ims-daily-reports');
 $directory = $options['output-dir'] ?? (getenv('IMS_BACKUP_DIR') ?: $reportDir . '/database-backups');
 
-function upload_backup(string $path, string $reportDir): array
+function upload_backup(string $path, string $reportDir, bool $retention = false): array
 {
     $name = basename($path);
     if (!preg_match('/^database_backup_\d{8}_\d{6}_[a-f0-9]{12}\.sql\.gz$/D', $name) || !is_file($path)) {
@@ -58,7 +61,7 @@ function upload_backup(string $path, string $reportDir): array
             $readTotal += strlen($bytes);
             $partName = $split ? $name . '.part' . sprintf('%06d', ++$index) : $name;
             if ($index > 999999) throw new RuntimeException('Backup has too many parts.');
-            $uploaded = upload_backup_blob($partName, $bytes, $split ? 'application/octet-stream' : 'application/gzip', $config, $path);
+            $uploaded = upload_backup_blob($partName, $bytes, $split ? 'application/octet-stream' : 'application/gzip', $config, $path, $retention && !$split);
             $parts[] = ['name' => $partName, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'id' => $uploaded['id']];
         }
         $sha256 = hash_final($digest);
@@ -69,18 +72,20 @@ function upload_backup(string $path, string $reportDir): array
     if ($split) {
         $manifest = json_encode(['format' => 'ims-database-backup-parts-v1', 'name' => $name,
             'size' => $size, 'sha256' => $sha256, 'parts' => $parts], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        $uploaded = upload_backup_blob($name . '.manifest.json', $manifest, 'application/json', $config, $path);
+        $uploaded = upload_backup_blob($name . '.manifest.json', $manifest, 'application/json', $config, $path, $retention);
         $uploaded['parts'] = count($parts);
     }
     return $uploaded;
 }
 
-function upload_backup_blob(string $name, string $bytes, string $mimeType, array $config, string $path): array
+function upload_backup_blob(string $name, string $bytes, string $mimeType, array $config, string $path, bool $retention = false): array
 {
     $size = strlen($bytes);
     $sha256 = hash('sha256', $bytes);
-    $payload = json_encode(['type' => 'database_backup', 'name' => $name, 'size' => $size,
-        'sha256' => $sha256, 'data' => base64_encode($bytes)], JSON_THROW_ON_ERROR);
+    $request = ['type' => 'database_backup', 'name' => $name, 'size' => $size,
+        'sha256' => $sha256, 'data' => base64_encode($bytes)];
+    if ($retention) { $request['retention_days'] = 3; $request['retention_requested_at'] = time(); }
+    $payload = json_encode($request, JSON_THROW_ON_ERROR);
     $body = json_encode(['payload' => $payload, 'signature' => hash_hmac('sha256', $payload, $config['secret'])], JSON_THROW_ON_ERROR);
     $ch = curl_init($config['url']);
     curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body,
@@ -98,7 +103,27 @@ function upload_backup_blob(string $name, string $bytes, string $mimeType, array
         ($result['folder'] ?? '') !== '1FG7fL_0EqiExd92K4MQKOUioFftiz9Z1') {
         throw new RuntimeException('Backup saved locally; Drive upload failed (HTTP ' . $status . '). ' . $error . ' ' . (is_array($result) ? ($result['error'] ?? '') : '') . ' File: ' . $path);
     }
+    if ($retention && (!is_array($result['retention'] ?? null) || !is_int($result['retention']['deleted'] ?? null) ||
+        !preg_match('/^\d{8}$/D', $result['retention']['cutoff'] ?? ''))) {
+        throw new RuntimeException('Backup uploaded, but Drive retention was not confirmed. File: ' . $path);
+    }
     return $result;
+}
+
+function remove_old_local_backups(string $directory, string $cutoff): int
+{
+    $maxCutoff = (new DateTimeImmutable('now', new DateTimeZone('Asia/Manila')))->setTime(0, 0)->modify('-3 days')->format('Ymd');
+    $cutoffDate = DateTimeImmutable::createFromFormat('!Ymd', $cutoff, new DateTimeZone('Asia/Manila'));
+    if (!$cutoffDate || $cutoffDate->format('Ymd') !== $cutoff || $cutoff > $maxCutoff) throw new RuntimeException('Backup uploaded, but the Drive retention cutoff was invalid.');
+    $removed = 0;
+    foreach (new DirectoryIterator($directory) as $file) {
+        if ($file->isLink() || !$file->isFile() || !preg_match('/^database_backup_(\d{8})_\d{6}_[a-f0-9]{12}\.sql\.gz$/D', $file->getFilename(), $match)) continue;
+        $date = DateTimeImmutable::createFromFormat('!Ymd', $match[1], new DateTimeZone('Asia/Manila'));
+        if (!$date || $date->format('Ymd') !== $match[1] || $match[1] > $cutoff) continue;
+        if (!unlink($file->getPathname())) throw new RuntimeException('Backup uploaded, but local retention could not remove: ' . $file->getPathname());
+        ++$removed;
+    }
+    return $removed;
 }
 
 if (isset($options['upload-only'])) {
@@ -108,6 +133,7 @@ if (isset($options['upload-only'])) {
     if (!is_writable($directory)) throw new RuntimeException('Backup directory is not writable: ' . $directory);
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     require __DIR__ . '/../config/database.php'; // Loads the existing .env without modifying it.
+    date_default_timezone_set('Asia/Manila');
     $database = DB_NAME;
     if ($database === '' || $database[0] === '-' || strpos($database, "\0") !== false) throw new RuntimeException('Invalid database name.');
     // A transaction cannot consistently snapshot nontransactional table data.
@@ -189,8 +215,12 @@ if (isset($options['upload-only'])) {
 
 $result = ['path' => $path, 'size' => filesize($path), 'sha256' => hash_file('sha256', $path)];
 if (!isset($options['local-only'])) {
-    $uploaded = upload_backup($path, $reportDir);
+    $uploaded = upload_backup($path, $reportDir, isset($options['retention']));
     $result['drive_id'] = $uploaded['id'];
     if (isset($uploaded['parts'])) $result['drive_parts'] = $uploaded['parts'];
+    if (isset($options['retention'])) {
+        $result['retention'] = $uploaded['retention'];
+        $result['retention']['local_deleted'] = remove_old_local_backups(dirname($path), $uploaded['retention']['cutoff']);
+    }
 }
 echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;

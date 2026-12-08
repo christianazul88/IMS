@@ -93,6 +93,11 @@ function receiveDatabaseBackup(report, json, lock) {
   const digest = data => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, data)
     .map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
   if (bytes.length !== report.size || digest(bytes) !== report.sha256) throw new Error('Backup checksum mismatch');
+  const retentionRequested = report.retention_days !== undefined;
+  if (retentionRequested && (report.retention_days !== 3 || !Number.isInteger(report.retention_requested_at) ||
+      Math.abs(Date.now() / 1000 - report.retention_requested_at) > 600 || /\.part\d{6}$/.test(report.name))) {
+    throw new Error('Invalid retention request');
+  }
   lock.waitLock(30000);
   const folder = DriveApp.getFolderById(folderId);
   const matches = folder.getFilesByName(report.name);
@@ -108,8 +113,59 @@ function receiveDatabaseBackup(report, json, lock) {
       throw new Error('Stored backup checksum mismatch');
     }
   }
-  return json({ok: true, id: file.getId(), name: report.name, size: report.size,
-    sha256: report.sha256, mimeType: mimeType, folder: folderId});
+  const result = {ok: true, id: file.getId(), name: report.name, size: report.size,
+    sha256: report.sha256, mimeType: mimeType, folder: folderId};
+  if (retentionRequested) result.retention = removeOldDatabaseBackups(report.name, bytes, folder);
+  return json(result);
+}
+
+// Called only after a new complete backup has been stored and verified. The
+// Drive advanced service (v3) is required for permanent deletion.
+function removeOldDatabaseBackups(anchorName, bytes, folder) {
+  const today = Utilities.formatDate(new Date(), 'Asia/Manila', 'yyyyMMdd');
+  const cutoffDate = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(4, 6)) - 1, Number(today.slice(6, 8)) - 3));
+  const cutoff = Utilities.formatDate(cutoffDate, 'UTC', 'yyyyMMdd');
+  const base = anchorName.replace(/\.manifest\.json$/, '');
+  const baseMatch = /^database_backup_(\d{8})_\d{6}_[a-f0-9]{12}\.sql\.gz$/.exec(base);
+  if (!baseMatch || baseMatch[1] <= cutoff || baseMatch[1] > today) throw new Error('Backup is too old or has a future date for retention');
+
+  if (anchorName.endsWith('.manifest.json')) {
+    const manifest = JSON.parse(Utilities.newBlob(bytes).getDataAsString('UTF-8'));
+    if (manifest.format !== 'ims-database-backup-parts-v1' || manifest.name !== base ||
+        !Array.isArray(manifest.parts) || !manifest.parts.length || manifest.parts.length > 10000 ||
+        !Number.isSafeInteger(manifest.size) || manifest.size < 1 || !/^[a-f0-9]{64}$/.test(manifest.sha256 || '')) {
+      throw new Error('Invalid completed backup manifest');
+    }
+    let total = 0;
+    manifest.parts.forEach((part, index) => {
+      const expected = base + '.part' + String(index + 1).padStart(6, '0');
+      if (!part || part.name !== expected || !part.id || !Number.isSafeInteger(part.size) || part.size < 1 ||
+          !/^[a-f0-9]{64}$/.test(part.sha256 || '')) throw new Error('Invalid completed backup part');
+      const stored = Drive.Files.get(part.id, {fields: 'id,name,size,sha256Checksum,parents,trashed', supportsAllDrives: true});
+      if (stored.trashed || stored.name !== part.name || Number(stored.size) !== part.size ||
+          stored.sha256Checksum !== part.sha256 || !Array.isArray(stored.parents) || !stored.parents.includes(folder.getId())) {
+        throw new Error('A completed backup part is missing or differs from its manifest');
+      }
+      total += part.size;
+    });
+    if (total !== manifest.size) throw new Error('Completed backup size mismatch');
+  }
+
+  const files = folder.getFiles();
+  const expired = [];
+  while (files.hasNext()) {
+    const file = files.next();
+    const match = /^database_backup_(\d{8})_\d{6}_[a-f0-9]{12}\.sql\.gz(?:\.part\d{6}|\.manifest\.json)?$/.exec(file.getName());
+    if (!match || match[1] > cutoff) continue;
+    const stamp = match[1];
+    const date = new Date(Date.UTC(Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)) - 1, Number(stamp.slice(6, 8))));
+    if (Utilities.formatDate(date, 'UTC', 'yyyyMMdd') !== stamp) continue;
+    expired.push({id: file.getId(), name: file.getName()});
+  }
+  // Remove manifests first so a partly cleaned set is never presented as complete.
+  expired.sort((a, b) => Number(b.name.endsWith('.manifest.json')) - Number(a.name.endsWith('.manifest.json')));
+  expired.forEach(file => Drive.Files.remove(file.id, {supportsAllDrives: true}));
+  return {cutoff: cutoff, deleted: expired.length};
 }
 
 function createWorkbookBlob(kind, fileName, table) {
