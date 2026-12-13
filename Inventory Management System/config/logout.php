@@ -17,6 +17,7 @@ if ($stmt->execute()) {
     echo json_encode(['success' => false, 'message' => 'Log entry failed: ' . $stmt->error]);
 }
 // Unset all session variables
+officeRevoke($conn);
 $_SESSION = array();
 
 // If there's a session cookie, delete it as well

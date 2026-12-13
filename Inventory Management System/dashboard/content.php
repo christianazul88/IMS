@@ -220,6 +220,10 @@ HTML;
     data-widget-endpoint="dashboard-widget.php"
     data-warehouse="<?= htmlspecialchars($dashboard_wh, ENT_QUOTES, 'UTF-8') ?>"
 >
+    <?php if (officeEnabled() && officeViewer((string)$user_position_name,(string)$access)) {
+        define('IMS_OFFICE_WIDGET', true);
+        require __DIR__.'/../live-office/widget.php';
+    } ?>
     <div class="row g-3 mb-3">
         <div class="col-xxl-12">
             <div class="row g-3 ims-page-header">

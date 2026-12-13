@@ -128,6 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmt_outbound_content->execute();
 
                     // Redirect to return logs page on success
+                    officeConfirmed($conn,'Returned');
                     header("Location: ../Return-logs/");
                     exit();
                 }

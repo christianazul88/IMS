@@ -145,6 +145,7 @@ if (isset($_GET['success']) && $_GET['success'] == 0 && isset($_SESSION['unique_
     unlink($zipFile); // Delete ZIP file after download
 
     // Send success response
+    officeConfirmed($conn,'Labels generated');
     $response = array('success' => true, 'message' => 'Barcodes generated successfully.');
 }
 

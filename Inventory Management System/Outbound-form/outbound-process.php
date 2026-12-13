@@ -74,7 +74,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['barcode'])) {
             $existingData[] = $data;
 
             // Save updated data back to the JSON file
-            file_put_contents($jsonFile, json_encode($existingData, JSON_PRETTY_PRINT));
+            if (file_put_contents($jsonFile, json_encode($existingData, JSON_PRETTY_PRINT)) !== false) {
+                officeConfirmed($conn,'Scanned');
+            }
 
             echo json_encode($existingData); // Return updated JSON data
         }

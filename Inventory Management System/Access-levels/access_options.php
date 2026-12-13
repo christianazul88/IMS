@@ -74,6 +74,7 @@ $access_options = [
         'admin_courier'       => 'View and Create Couriers',
         'barcode_reprint'     => 'Barcode reprint access',
         'admin_accessess'     => 'Access Levels(Position Create) Access',
+        'view_live_office'    => 'View Live Office in authorized warehouses',
         'product_destination' => 'View and Create Item Destination',
         'view_capital'        => 'View Unit Cost',
         'view_profit'         => 'View Profit',

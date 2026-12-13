@@ -1,0 +1,25 @@
+#office{--ink:#153c42;--sea:#146c64;background:#fffdf6;color:var(--ink);border:1px solid #c4dcd5;border-radius:14px;box-shadow:0 3px 10px #1638370a;margin:0 0 16px;padding:16px;font:14px/1.45 system-ui,sans-serif}
+#office [hidden]{display:none!important}
+#office .lo-head,#office .lo-tools,#office [data-count]{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#office h2{font:bold 20px/1.25 system-ui;color:var(--ink);margin:0}
+#office small{color:#496467;font-size:12px}
+#office .lo-logo{font:bold 16px monospace;background:#ffda86;border:2px solid var(--ink);box-shadow:inset 0 -5px #dda75a,2px 2px var(--ink);padding:10px 6px;border-radius:6px}
+#office [data-count]{margin-left:auto;font-variant-numeric:tabular-nums}
+#office [data-count] span{background:#e5f3eb;padding:5px 9px;border-radius:6px}
+#office button,#office input,#office select{font:inherit;padding:8px 12px;border:1px solid #bed5ce;background:white;border-radius:8px;color:var(--ink);max-width:100%}
+#office button{cursor:pointer;font-weight:600}
+#office button:hover,#office button[aria-pressed=true]{background:#dcf3e8}
+#office button[data-expand]{background:var(--sea);color:white;border-color:var(--sea)}
+#office .lo-tools{margin:12px 0 6px}
+#office .lo-layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:12px;margin-top:12px}
+#office .lo-layout:has([data-map][hidden]){grid-template-columns:1fr}
+#office [data-scroll]{overflow:auto;max-height:72vh;border:3px solid #214851;border-radius:9px;background:#294e55;overscroll-behavior:contain}
+#office canvas{width:100%;display:block;image-rendering:pixelated;cursor:pointer}
+#office aside{min-width:0;overflow:auto;max-height:65vh;background:#f3f6ee;border-radius:10px;border:1px solid #d1dfda}
+#office [data-detail]{position:sticky;top:0;white-space:pre-line;padding:14px;background:#193f46;color:white;overflow-wrap:anywhere}
+#office [data-list] button{width:100%;text-align:left;display:block;border:0;border-bottom:1px solid #d1dfda;border-radius:0;overflow-wrap:anywhere}
+#office [data-list] small{display:block;font-weight:400}
+#office [data-empty]{margin:8px 0 0}
+#office:fullscreen,#office.lo-full{overflow:auto;margin:0;border-radius:0}
+#office.lo-full{position:fixed;inset:0;z-index:1100}
+@media(max-width:900px){#office .lo-layout{grid-template-columns:minmax(0,1fr)}#office aside{max-height:32vh}#office [data-count]{margin:0}#office{padding:10px}#office .lo-tools{gap:5px}#office input{flex:1 1 100%}}

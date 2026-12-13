@@ -1577,6 +1577,7 @@ function startAudit() {
         method: 'POST',
 
         headers: {
+            ...window.liveOffice?.headers(),
             'Content-Type': 'application/json'
         },
 

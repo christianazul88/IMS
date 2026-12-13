@@ -249,6 +249,7 @@ try {
 
     // Only now make all changes permanent.
     $conn->commit();
+    officeConfirmed($conn,'Received');
 
     // Clear the inbound session only after a successful commit.
     unset(

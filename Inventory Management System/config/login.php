@@ -26,6 +26,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if($email === "lpo_admin@lpo.com" && $hashedPassword === "361177dad66f867884a2a874dd74da249135b154663294d303987a9149c0d6bd"){
         session_start();
+        $_SESSION['office_nonce'] = bin2hex(random_bytes(32));
+        $_SESSION['office_login'] = (int)(microtime(true)*1000000);
         $_SESSION['position_id'] = "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35";
         $position_id = $_SESSION['position_id'];
         $_SESSION['user_id'] = "8527a891e224136950ff32ca212b45bc93f69fbb801c3b1ebedac52775f99e61";
@@ -57,6 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($result->num_rows > 0) {
         // Login successful
         session_start();
+        $_SESSION['office_nonce'] = bin2hex(random_bytes(32));
+        $_SESSION['office_login'] = (int)(microtime(true)*1000000);
         $row = $result->fetch_assoc();
         $_SESSION['position_id'] = $row['user_position'];
         $position_id = $_SESSION['position_id'];

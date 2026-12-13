@@ -1,0 +1,127 @@
+// Requires the isolated CLI fixture, Node 18+, playwright and Chrome.
+const {chromium}=require('playwright'),assert=require('node:assert/strict');
+const base='http://127.0.0.1:8936/';
+const fs=require('node:fs'),path=require('node:path');
+async function login(i){
+  const res=await fetch(base+'?login='+i);
+  const token=(await res.text()).match(/data-token="(\w+)"/)[1];
+  const cookie=res.headers.get('set-cookie').split(';')[0];
+  const headers={Cookie:cookie,'X-Office-CSRF':token,'Content-Type':'application/json'};
+  const post=async data=>{
+    const response=await fetch(base+'live-office/api.php',{method:'POST',headers,body:JSON.stringify(data)});
+    if(!response.ok)return response.status;
+    return response.json();
+  };
+  return {post,headers};
+}
+async function test(){
+  const manager=await login(0),maria=await login(1),other=await login(31);
+  if(process.env.OFFICE_TEST_SESSIONS){
+    const probe=await login(2);
+    const file=path.join(process.env.OFFICE_TEST_SESSIONS,'sess_'+probe.headers.Cookie.split('=')[1]);
+    const old=new Date(Date.now()-60000);
+    fs.utimesSync(file,old,old);
+    const before=fs.statSync(file).mtimeMs;
+    await probe.post({op:'claim',module:'dashboard',tab:'e'.repeat(32),seq:1});
+    assert.equal(fs.statSync(file).mtimeMs,before);
+    await fetch(base+'?logout=1',{headers:probe.headers});
+    assert.equal(await probe.post({op:'list'}),403);
+    console.log('Session timestamp unchanged and destroyed session rejected');
+  }
+  assert.equal(await maria.post({op:'list'}),403);
+  assert.equal((await fetch(base+'live-office/api.php',{method:'POST'})).status,403);
+  const claim=(module,seq=1,tab='a'.repeat(32))=>({op:'claim',module,seq,tab});
+  await other.post(claim('dashboard'));
+  const list=async()=> (await manager.post({op:'list'})).changes;
+  assert(!(await list()).some(r=>r.warehouse==='Remote'));
+  const get=async()=>(await list()).find(r=>r.name==='Maria Test');
+  const show=async room=>{const row=await get();assert.equal(row.room,room);console.log(row.name,row.room,row.action||'viewing');};
+  await maria.post(claim('dashboard'));await show('Reception');
+  await maria.post(claim('Outbound-logs',2));await show('Dispatch');
+  const form=claim('Outbound-form',3),start=await maria.post(form);
+  const confirm=gen=>fetch(base+'?confirm=1',{headers:{...maria.headers,'X-Office-Tab':form.tab,'X-Office-Generation':String(gen)}});
+  await maria.post({...form,op:'packing',seq:4,generation:start.generation});
+  assert.equal((await get()).action,'Packing');await show('Dispatch');
+  await maria.post(claim('Inventory-stock',1,'b'.repeat(32)));
+  await confirm(start.generation);
+  assert.equal(await maria.post({...form,op:'beat',seq:5,generation:start.generation}),409);
+  assert.equal((await get()).action,'');await show('Inventory');
+  const back=await maria.post(claim('Outbound-form',6));
+  assert.equal((await get()).action,'');
+  await confirm(back.generation);
+  assert.equal((await get()).action,'Dispatched');await show('Dispatch');
+  const before=await manager.post({op:'list'});
+  assert.equal((await manager.post({op:'list',cursor:before.cursor})).changes.length,0);
+  await fetch(base+'?logout=1',{headers:maria.headers});
+  assert.equal((await manager.post({op:'list',cursor:before.cursor})).removed.length,1);
+  assert(!await get());console.log('Logout, scoped access and stale events passed');
+  assert.equal(await maria.post(claim('dashboard')),403);
+  const a=await login(1),b=await login(1);
+  const ga=await a.post(claim('Outbound-form'));
+  await b.post(claim('Inventory-stock'));
+  await a.post({...claim('Outbound-form',2),op:'beat',generation:ga.generation});
+  await show('Inventory');
+  assert.equal((await list()).filter(r=>r.name==='Maria Test').length,1);
+  await a.post({...claim('Outbound-form',3),op:'input',generation:ga.generation});
+  await show('Dispatch');
+  await a.post({...claim('Outbound-form',4),op:'correction',generation:ga.generation});
+  assert.equal((await get()).action,'Correction');
+  await a.post(claim('dashboard',5));
+  assert.equal(await a.post({...claim('Outbound-form',6),op:'blur',generation:ga.generation}),409);
+  await show('Reception');
+  for(const user of [a,b])await fetch(base+'?logout=1',{headers:user.headers});
+  const routes=['dashboard','Inventory-stock','Outbound-logs','PO-logs','Inbound-logs','Create-Return','Audit','Users','Finance','Product-list','Create-stock-transfer','Unique-Barcodes'];
+  for(let i=1;i<=30;i++)await (await login(i)).post(claim(routes[i%routes.length]));
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    page.setDefaultTimeout(7000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'?login=0');
+    await page.locator('[data-expand]').click();
+    await page.waitForFunction(()=>document.querySelectorAll('[data-list] button').length>=30);
+    await page.waitForFunction(()=>document.querySelector('canvas').getContext('2d').getImageData(10,10,1,1).data[3]>0);
+    const stats=await page.evaluate(async()=>{
+      const {navigation}=await import('/live-office/map.js');
+      const map=await(await fetch('/live-office/floor.json')).json();
+      const {spots,path}=navigation(Object.fromEntries(map.layers.map(l=>[l.name,l.objects])));
+      for(const end of Object.values(spots).flat())path(spots.Reception[0],end);
+      return new Promise(resolve=>{let n=0;const start=performance.now();function tick(t){n++;if(t-start>=2500)resolve(Math.round(n*1000/(t-start)));else requestAnimationFrame(tick);}requestAnimationFrame(tick);});
+    });
+    console.log('Measured animation frames/s',stats);
+    const user=await login(1),begin=Date.now();
+    await user.post(claim('Return-logs'));
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-list] button')).some(b=>b.textContent.includes('Maria')&&b.textContent.includes('Returns')));
+    console.log('Update ms',Date.now()-begin);
+    await page.screenshot({path:'desktop.png',fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    await page.getByPlaceholder('Find a teammate').fill('Maria');
+    await page.locator('[data-list] button').click();
+    await page.screenshot({path:'mobile.png',fullPage:true});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.context().setOffline(true);
+    await page.getByText('Disconnected',{exact:false}).waitFor();
+    await page.context().setOffline(false);
+    await page.getByText('Synced',{exact:false}).waitFor({timeout:15000});
+    const staffContext=await browser.newContext();
+    const staff=await staffContext.newPage();
+    await staff.goto(base+'?login=2&room=Outbound-logs');
+    await staff.getByText('Office · Visible',{exact:false}).waitFor();
+    const popup=staffContext.waitForEvent('page');
+    await staff.evaluate(()=>window.open('?room=Inventory-stock','_blank')&&true);
+    const duplicate=await popup;
+    await duplicate.getByText('Office · Visible',{exact:false}).waitFor();
+    const staffRows=(await list()).filter(r=>r.name==='Staff2 Test');
+    assert.equal(staffRows.length,1);assert.equal(staffRows[0].room,'Inventory');
+    await duplicate.close();
+    await staff.bringToFront();
+    await staff.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'));});
+    await staff.getByText('Office · Visible',{exact:false}).waitFor();
+    assert.equal((await list()).find(r=>r.name==='Staff2 Test').room,'Dispatch');
+    await staff.close();
+    assert.deepEqual(errors,[]);
+    console.log('All routes reachable, desktop and mobile layouts passed');
+  }finally{await browser.close();}
+}
+test().catch(e=>{console.error(e);process.exitCode=1;});

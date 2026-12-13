@@ -53,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $stmt_logs->execute();
 
     $response['status'] = 'success';
+    officeConfirmed($conn,'Rack transfer');
     $response['message'] = 'Stock transfer request submitted successfully.';
     header("Location: ../RTS-logs/");
     

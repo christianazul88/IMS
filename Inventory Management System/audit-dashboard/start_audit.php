@@ -76,6 +76,7 @@ $stmt_audit->execute();
 
 $stmt_audit->close();
 
+officeConfirmed($conn,'Audit started');
 echo json_encode(['success' => true]);
 $conn->close();
 ?>

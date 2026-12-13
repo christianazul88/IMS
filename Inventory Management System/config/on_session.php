@@ -1,6 +1,7 @@
 <?php
 session_set_cookie_params(0);
 session_start();
+require_once __DIR__.'/../live-office/office.php';
 
 // Generate auth_token once per session
 if (!isset($_SESSION['auth_token'])) {

@@ -156,6 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $conn->commit();
+        officeConfirmed($conn,'Dispatched');
         echo json_encode(['status' => 'success', 'message' => 'Order saved successfully.']);
     } catch (Exception $e) {
         $conn->rollback();

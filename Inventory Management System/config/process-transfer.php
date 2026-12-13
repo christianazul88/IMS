@@ -101,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $stmt_logs->execute();
 
         $response['status'] = 'success';
+        officeConfirmed($conn,'Transfer requested');
         $response['message'] = 'Stock transfer request submitted successfully.';
         header("Location:../Stock-transfer-logs/");
     } else {

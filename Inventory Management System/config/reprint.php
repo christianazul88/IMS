@@ -125,6 +125,7 @@ if (!empty($unique_barcodes)) {
     $mpdf->WriteHTML($html);
 
     $mpdf->Output('Product_Barcodes.pdf', 'D'); // PDF download with correct filename
+    officeConfirmed($conn,'Labels generated');
     exit;
 }
 
