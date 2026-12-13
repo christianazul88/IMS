@@ -175,16 +175,17 @@ events. If that check fails or finds events, the backup stops.
 Similarly, if an outdated MariaDB routines table blocks routine listing, the
 job skips routines only when `mysql.proc` confirms that the database has none.
 
-Before the first upload, deploy the updated `drive_receiver.gs` to the existing
-Apps Script web app as a new deployment version. Keep the existing URL and
-`IMS_REPORT_SECRET`. The machine running the job also needs the existing private
-`upload.json` in `IMS_REPORT_DIR`, as described above. Backups go directly in
-the shared folder linked above, so everyone with access to that folder may be
-able to access the complete database. Backups are not encrypted. Files larger
-than 10 MiB are uploaded in numbered 10 MiB
-parts followed by a JSON manifest containing their order, sizes and SHA-256
-checksums. An upload is complete only after the manifest has been uploaded.
-Retrying the same local file reuses identical parts and does not overwrite them.
+The default destination is [IMS Private Database Backups](https://drive.google.com/drive/folders/1EftYHxSL-ECYoaLb7k2_NIxn79atTRJg).
+To change it, set the Apps Script property `IMS_BACKUP_FOLDER_ID` to another
+restricted folder ID. Enable advanced Drive v3 and authorize
+Drive and external requests. Deploy `drive_receiver.gs` as a new version
+of the existing web app before updating PHP on the VPS. Keep the existing
+URL, `IMS_REPORT_SECRET` and private `upload.json`. PHP streams one unencrypted
+`.sql.gz` directly to a Drive resumable upload session. Never log the session URL.
+Retry an interrupted transfer with `--upload-only=PATH` using the original
+archive. A retry starts over unless a matching completed file already exists.
+Retention applies only to the configured folder. Legacy parts remain in their
+original folder.
 
 On Windows, run:
 
@@ -196,7 +197,7 @@ On the VPS, set `IMS_REPORT_DIR` as for the reports and invoke the script with
 `/opt/lampp/bin/php`. Set `IMS_MYSQLDUMP` if `mysqldump` is not in the PATH.
 On the VPS, the separately installed cron entry runs the backup at 03:00
 Asia/Manila daily, starting December 12, 2026, with `--retention`. After a new
-backup has uploaded and its parts have been verified, this permanently deletes
+archive has uploaded and its SHA-256 has been verified, this permanently deletes
 matching Drive backups dated three calendar days earlier or older and deletes
 the corresponding old local backup archives. For example, a December 15 run
 removes backups dated December 12 or earlier. It never deletes existing backups
@@ -228,7 +229,7 @@ Each file has a unique name. A retry verifies its SHA-256 checksum against any
 existing file of that name and never overwrites an older backup. The SQL dump
 contains `CREATE DATABASE` and `USE` statements; restore only to an appropriate
 MySQL/MariaDB server after reviewing the target and taking a current backup.
-For a split backup, download the manifest and every numbered part, check their
+For a legacy split backup, download the manifest and every numbered part, check their
 sizes and SHA-256 hashes against the manifest, concatenate the parts in numeric
 order to reconstruct the `.sql.gz`, and check its SHA-256 against the manifest
 before decompressing and restoring it. Alternatively, put all downloaded

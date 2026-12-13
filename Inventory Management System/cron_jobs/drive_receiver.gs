@@ -22,6 +22,7 @@ function doPost(e) {
     if (request.signature !== expected) throw new Error('Unauthorized');
 
     const report = JSON.parse(request.payload);
+    if (report.type === 'database_archive') return receiveArchive(report, json, lock);
     if (report.type === 'database_backup') return receiveDatabaseBackup(report, json, lock);
     // Accept the prior PHP uploader's .csv request name during VPS rollout.
     // The Drive artifact is always a formatted .xlsx workbook.
@@ -75,6 +76,43 @@ function doPost(e) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+// Authorize the transfer without giving the VPS a Google account access token.
+function receiveArchive(report, json, lock) {
+  if (!/^database_backup_\d{8}_\d{6}_[a-f0-9]{12}\.sql\.gz$/.test(report.name || '') ||
+      !Number.isSafeInteger(report.size) || report.size < 1 || !/^[a-f0-9]{64}$/.test(report.sha256 || '') ||
+      !Number.isInteger(report.timestamp) || Math.abs(Date.now() / 1000 - report.timestamp) > 600 ||
+      !['start', 'verify'].includes(report.action)) throw new Error('Invalid archive request');
+  const folderId = PropertiesService.getScriptProperties().getProperty('IMS_BACKUP_FOLDER_ID') ||
+    '1EftYHxSL-ECYoaLb7k2_NIxn79atTRJg';
+  const folder = DriveApp.getFolderById(folderId);
+  if (folder.getSharingAccess() !== DriveApp.Access.PRIVATE) throw new Error('Backup folder must have restricted access');
+  lock.waitLock(30000);
+  const matches = folder.getFilesByName(report.name);
+  if (report.action === 'start' && !matches.hasNext()) {
+    const response = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: false,
+      headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+        'X-Upload-Content-Type': 'application/gzip', 'X-Upload-Content-Length': String(report.size)},
+      payload: JSON.stringify({name: report.name, parents: [folderId], mimeType: 'application/gzip'})
+    });
+    const headers = response.getHeaders();
+    const session = headers.Location || headers.location;
+    if (response.getResponseCode() !== 200 || !session) throw new Error('Cannot start Drive upload');
+    return json({ok: true, session: session, folder: folderId});
+  }
+  const id = report.action === 'start' ? matches.next().getId() : report.id;
+  if (!id || (report.action === 'start' && matches.hasNext())) throw new Error('Missing or ambiguous backup');
+  const file = Drive.Files.get(id, {fields: 'id,name,size,sha256Checksum,parents,trashed,mimeType'});
+  if (file.trashed || file.name !== report.name || file.mimeType !== 'application/gzip' ||
+      Number(file.size) !== report.size || file.sha256Checksum !== report.sha256 ||
+      !file.parents || !file.parents.includes(folderId)) throw new Error('Stored archive verification failed');
+  const result = {ok: true, id: file.id, folder: folderId, name: file.name, size: report.size, sha256: file.sha256Checksum};
+  if (report.action === 'verify' && report.retention === true) {
+    result.retention = removeOldDatabaseBackups(file.name, null, folder);
+  }
+  return json(result);
 }
 
 // Backups are kept as separate immutable files in the requested parent folder.

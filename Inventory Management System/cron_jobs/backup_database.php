@@ -40,51 +40,53 @@ function upload_backup(string $path, string $reportDir, bool $retention = false)
     if (!preg_match('~^https://script\.google\.com/macros/s/[a-zA-Z0-9_-]+/exec$~', $config['url'] ?? '') || !is_string($config['secret'] ?? null) || $config['secret'] === '') {
         throw new RuntimeException('Invalid Drive receiver configuration.');
     }
-    $file = fopen($path, 'rb');
-    if (!$file) throw new RuntimeException('Cannot read backup: ' . $path);
-    $partSize = 10 * 1024 * 1024;
-    $split = $size > $partSize;
-    $parts = [];
-    $digest = hash_init('sha256');
-    try {
-        $index = 0;
-        $readTotal = 0;
-        while ($readTotal < $size) {
-            $length = $split ? min($partSize, $size - $readTotal) : $size;
-            $bytes = '';
-            while (strlen($bytes) < $length) {
-                $chunk = fread($file, $length - strlen($bytes));
-                if ($chunk === false || $chunk === '') throw new RuntimeException('Cannot read complete backup: ' . $path);
-                $bytes .= $chunk;
-            }
-            hash_update($digest, $bytes);
-            $readTotal += strlen($bytes);
-            $partName = $split ? $name . '.part' . sprintf('%06d', ++$index) : $name;
-            if ($index > 999999) throw new RuntimeException('Backup has too many parts.');
-            $uploaded = upload_backup_blob($partName, $bytes, $split ? 'application/octet-stream' : 'application/gzip', $config, $path, $retention && !$split);
-            $parts[] = ['name' => $partName, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'id' => $uploaded['id']];
+    $sha256 = hash_file('sha256', $path);
+    if (!$sha256) throw new RuntimeException('Cannot hash backup.');
+    $request = ['type' => 'database_archive', 'name' => $name, 'size' => $size, 'sha256' => $sha256];
+    $start = backup_receiver($config, $request + ['action' => 'start']);
+    if (isset($start['session'])) {
+        // The session URL is a temporary upload credential. Never log or redirect it.
+        if (!preg_match('~^https://www\.googleapis\.com/upload/drive/v3/files\?[^\s#]+$~D', $start['session'])) {
+            throw new RuntimeException('Unexpected Drive upload destination.');
         }
-        $sha256 = hash_final($digest);
-        if ($sha256 !== hash_file('sha256', $path)) throw new RuntimeException('Backup changed during upload; no manifest was created.');
-    } finally {
-        fclose($file);
+        $file = fopen($path, 'rb');
+        if (!$file) throw new RuntimeException('Cannot read backup.');
+        try {
+            $ch = curl_init($start['session']);
+            curl_setopt_array($ch, [CURLOPT_UPLOAD => true, CURLOPT_INFILE => $file,
+                CURLOPT_INFILESIZE => $size, CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/gzip', 'Expect:'],
+                CURLOPT_CONNECTTIMEOUT => 30, CURLOPT_TIMEOUT => 3600, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS]);
+            $response = curl_exec($ch);
+            $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($response === false || !in_array($status, [200, 201], true)) {
+                throw new RuntimeException("Drive transfer incomplete (HTTP $status). Retry with --upload-only=$path");
+            }
+            $id = json_decode($response, true)['id'] ?? '';
+        } finally {
+            fclose($file);
+        }
+    } else {
+        $id = $start['id'] ?? '';
     }
-    if ($split) {
-        $manifest = json_encode(['format' => 'ims-database-backup-parts-v1', 'name' => $name,
-            'size' => $size, 'sha256' => $sha256, 'parts' => $parts], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        $uploaded = upload_backup_blob($name . '.manifest.json', $manifest, 'application/json', $config, $path, $retention);
-        $uploaded['parts'] = count($parts);
+    if (!is_string($id) || $id === '') throw new RuntimeException('Drive did not return a file ID.');
+    $result = backup_receiver($config, $request + ['action' => 'verify', 'id' => $id, 'retention' => $retention]);
+    if (($result['id'] ?? '') !== $id || ($result['name'] ?? '') !== $name ||
+        ($result['size'] ?? null) !== $size || ($result['sha256'] ?? '') !== $sha256 ||
+        ($result['folder'] ?? '') !== $start['folder']) {
+        throw new RuntimeException('Drive archive verification failed. Local file retained.');
     }
-    return $uploaded;
+    if ($retention && (!is_int($result['retention']['deleted'] ?? null) ||
+        !preg_match('/^\d{8}$/D', $result['retention']['cutoff'] ?? ''))) {
+        throw new RuntimeException('Drive retention was not confirmed.');
+    }
+    return $result;
 }
 
-function upload_backup_blob(string $name, string $bytes, string $mimeType, array $config, string $path, bool $retention = false): array
+function backup_receiver(array $config, array $request): array
 {
-    $size = strlen($bytes);
-    $sha256 = hash('sha256', $bytes);
-    $request = ['type' => 'database_backup', 'name' => $name, 'size' => $size,
-        'sha256' => $sha256, 'data' => base64_encode($bytes)];
-    if ($retention) { $request['retention_days'] = 3; $request['retention_requested_at'] = time(); }
+    $request['timestamp'] = time();
     $payload = json_encode($request, JSON_THROW_ON_ERROR);
     $body = json_encode(['payload' => $payload, 'signature' => hash_hmac('sha256', $payload, $config['secret'])], JSON_THROW_ON_ERROR);
     $ch = curl_init($config['url']);
@@ -97,15 +99,8 @@ function upload_backup_blob(string $name, string $bytes, string $mimeType, array
     $error = curl_error($ch);
     curl_close($ch);
     $result = $response === false ? null : json_decode($response, true);
-    if ($status !== 200 || !is_array($result) || ($result['ok'] ?? false) !== true || empty($result['id']) ||
-        ($result['name'] ?? '') !== $name || ($result['size'] ?? null) !== $size ||
-        ($result['sha256'] ?? '') !== $sha256 || ($result['mimeType'] ?? '') !== $mimeType ||
-        ($result['folder'] ?? '') !== '1FG7fL_0EqiExd92K4MQKOUioFftiz9Z1') {
-        throw new RuntimeException('Backup saved locally; Drive upload failed (HTTP ' . $status . '). ' . $error . ' ' . (is_array($result) ? ($result['error'] ?? '') : '') . ' File: ' . $path);
-    }
-    if ($retention && (!is_array($result['retention'] ?? null) || !is_int($result['retention']['deleted'] ?? null) ||
-        !preg_match('/^\d{8}$/D', $result['retention']['cutoff'] ?? ''))) {
-        throw new RuntimeException('Backup uploaded, but Drive retention was not confirmed. File: ' . $path);
+    if ($status !== 200 || ($result['ok'] ?? false) !== true || empty($result['folder'])) {
+        throw new RuntimeException('Drive receiver failed (HTTP ' . $status . '). ' . $error . ' ' . ($result['error'] ?? 'Check receiver deployment.'));
     }
     return $result;
 }
@@ -217,7 +212,6 @@ $result = ['path' => $path, 'size' => filesize($path), 'sha256' => hash_file('sh
 if (!isset($options['local-only'])) {
     $uploaded = upload_backup($path, $reportDir, isset($options['retention']));
     $result['drive_id'] = $uploaded['id'];
-    if (isset($uploaded['parts'])) $result['drive_parts'] = $uploaded['parts'];
     if (isset($options['retention'])) {
         $result['retention'] = $uploaded['retention'];
         $result['retention']['local_deleted'] = remove_old_local_backups(dirname($path), $uploaded['retention']['cutoff']);
