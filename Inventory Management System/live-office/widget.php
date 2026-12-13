@@ -19,7 +19,7 @@ if (!defined('IMS_OFFICE_WIDGET')) { http_response_code(404); return; }
     </div>
     <div class="lo-layout">
       <div data-map>
-        <div data-scroll tabindex="0" aria-label="Office map. Scroll to pan or use the staff list."><canvas width="1024" height="624" aria-label="Animated department floor plan"></canvas></div>
+        <div data-scroll tabindex="0" aria-label="Office map. Scroll to pan or use the staff list."><canvas width="1280" height="820" aria-label="Animated department floor plan"></canvas></div>
         <div class="lo-tools"><button data-minus aria-label="Zoom out">−</button><button data-fit>Fit</button><button data-plus aria-label="Zoom in">+</button><small>● Active　☾ Away　◌ Stale</small></div>
       </div>
       <aside><div data-detail>Select a teammate to locate them.</div><div data-list></div></aside>
@@ -27,4 +27,4 @@ if (!defined('IMS_OFFICE_WIDGET')) { http_response_code(404); return; }
     <p data-empty role="status"></p>
   </div>
 </section>
-<script defer src="../live-office/widget.js"></script>
+<script defer src="../live-office/widget.js?v=2"></script>

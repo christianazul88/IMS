@@ -44,7 +44,8 @@ function officeIdentity(mysqli $db): array {
     if (!$uid) officeFail(401);
     if ($uid==='8527a891e224136950ff32ca212b45bc93f69fbb801c3b1ebedac52775f99e61' &&
         ($_SESSION['email']??'')==='lpo_admin@lpo.com') return [$uid,true,null];
-    $row=officeQuery($db,"SELECT u.warehouse_access,p.position_name,p.access FROM users u JOIN user_position p ON p.hashed_id=u.user_position WHERE u.hashed_id=? AND u.status<>0 AND u.first_login='false' LIMIT 1",[$uid])->get_result()->fetch_assoc();
+    // Legacy IMS users have an empty string for active. Numeric comparison coerces it to disabled.
+    $row=officeQuery($db,"SELECT u.warehouse_access,p.position_name,p.access FROM users u JOIN user_position p ON p.hashed_id=u.user_position WHERE u.hashed_id=? AND BINARY u.status IN ('','1') AND u.first_login='false' LIMIT 1",[$uid])->get_result()->fetch_assoc();
     if (!$row) officeFail(403);
     $scope=array_values(array_filter(array_map('trim',explode(',',(string)$row['warehouse_access']))));
     return [$uid,officeViewer($row['position_name'],(string)$row['access']),$scope];
@@ -55,8 +56,8 @@ function officeList(mysqli $db,?array $scope,int $now,array $cursor): array {
         a.hair,a.shirt,a.accessory FROM office_sessions s JOIN office_tabs t ON t.ref=s.ref
         LEFT JOIN users u ON u.hashed_id=s.uid LEFT JOIN user_position p ON p.hashed_id=u.user_position
         LEFT JOIN warehouse w ON w.hashed_id=t.warehouse LEFT JOIN office_avatars a ON a.uid=s.uid
-        WHERE s.revoked IS NULL AND t.seen>? AND (u.status<>0 OR s.uid=?)
-        ORDER BY (t.seen>?) DESC,t.focused DESC,t.touched DESC,t.generation DESC",[$now-180000000,'8527a891e224136950ff32ca212b45bc93f69fbb801c3b1ebedac52775f99e61',$now-60000000])->get_result();
+        WHERE s.revoked IS NULL AND t.seen>? AND (BINARY u.status IN ('','1') OR s.uid=?)
+        ORDER BY (t.seen>?) DESC,t.touched DESC,t.generation DESC,t.focused DESC",[$now-180000000,'8527a891e224136950ff32ca212b45bc93f69fbb801c3b1ebedac52775f99e61',$now-60000000])->get_result();
     $seen=$versions=$changes=[];
     $routes=officeRooms();
     while ($r=$rows->fetch_assoc()) {
@@ -67,7 +68,7 @@ function officeList(mysqli $db,?array $scope,int $now,array $cursor): array {
         $assigned=array_map('trim',explode(',',(string)$r['warehouse_access']));
         if ($scope!==null && ($wh ? !in_array($wh,$scope,true) : !array_intersect($scope,$assigned))) continue;
         if ($wh && (!$r['warehouse_name'] || !in_array($wh,array_map('trim',explode(',',(string)$r['warehouse_access'])),true))) continue;
-        $status=$now-$r['seen']>=60000000?'Stale':((!$r['focused'] && $now-$r['seen']>1500000) || $now-$r['touched']>=180000000?'Away':'Active');
+        $status=$now-$r['seen']>=60000000?'Stale':(!$r['focused'] || $now-$r['touched']>=180000000?'Away':'Active');
         $special=$r['uid']==='8527a891e224136950ff32ca212b45bc93f69fbb801c3b1ebedac52775f99e61';
         $entry=['id'=>$id,'name'=>$special?'LPO Admin':(trim($r['user_fname'].' '.$r['user_lname']) ?: 'Staff'),
             'role'=>$special?'Administrator':($r['position_name'] ?: 'Staff'),'warehouse'=>$r['warehouse_name'] ?: 'General',

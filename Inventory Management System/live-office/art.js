@@ -87,16 +87,22 @@ export function plant(c,x,y){
 export function sprites(user){
   const sheet=document.createElement('canvas');sheet.width=64;sheet.height=96;
   const c=sheet.getContext('2d'),p=paint(c),seed=parseInt(user.id.slice(0,6),16);
+  // Independent identity accents remain stable even when colleagues choose matching outfits.
+  const identity=Array.from(user.id).reduce((n,ch)=>Math.imul(n^ch.charCodeAt(0),16777619)>>>0,2166136261);
+  const accent='#'+(identity&0xffffff).toString(16).padStart(6,'0');
+  const trousers=['#344355','#624c5c','#4d6159','#775b4b'][(identity>>>8)%4];
   const [hair,shirt,acc]=user.avatar.map(v=>v===null?null:Number(v));
   const style=hair??seed%4,color=['#159c90','#5783d5','#eca337','#e46e57','#a77cc6','#7cb34a'][shirt??seed%6];
   const skin=['#ffcb98','#c88858','#945a3e','#edb789'][seed%4],dark=['#463243','#8d5138','#403b4e','#553431'][style];
   for(let dir=0;dir<4;dir++)for(let f=0;f<4;f++){
     c.save();c.translate(f*16,dir*24);
     const bob=f%2;
-    p(3,18,10,4,ink);p(3,21,4,f===1?1:3,ink);p(9,21,4,f===3?1:3,ink);
+    p(3,18,10,4,trousers);p(3,21,4,f===1?1:3,ink);p(9,21,4,f===3?1:3,ink);
     c.translate(0,bob);
     p(2,11,12,8,ink);p(3,12,10,6,color);p(2,16,2,3,skin);p(12,16,2,3,skin);
-    p(7,13,2,4,cream);p(1,3,14,8,ink);p(3,1,10,12,ink);p(4,0,8,2,ink);
+    p(7,13,2,4,accent);
+    for(let i=0;i<6;i++)if(identity&(1<<i))p(4+i%3*3,13+Math.floor(i/3)*3,2,1,cream);
+    p(1,3,14,8,ink);p(3,1,10,12,ink);p(4,0,8,2,ink);
     p(2,3,12,7,dark);p(4,1,8,4,dark);p(4,2,5,1,'#c28a65');
     if(dir!==3){
       const dx=dir===1?-2:dir===2?2:0;

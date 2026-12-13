@@ -70,6 +70,14 @@ try {
                 officeQuery($conn,"UPDATE office_tabs SET activity='' WHERE ref=? AND tab=?",[$ref,$previous]);
             }
             $reply['generation']=$now;
+        } elseif ($op==='alive') {
+            if (!$old || (int)$old['generation']!==($data['generation']??null)) officeFail(409);
+            // Only the last selected document in this session may renew background presence.
+            // Do not touch focus, input time, module, warehouse or PHP session expiry.
+            $latest=officeQuery($conn,'SELECT MAX(generation) FROM office_tabs WHERE ref=?',[$ref])->get_result()->fetch_row()[0];
+            if ((int)$latest===(int)$old['generation']) {
+                officeQuery($conn,'UPDATE office_tabs SET seen=?,seq=? WHERE ref=? AND tab=?',[$now,$seq,$ref,$tab]);
+            }
         } else {
             if (!$old || (int)$old['generation']!==($data['generation']??null) || !$old['focused'] || $now-$old['seen']>=60000000) officeFail(409);
             if (!in_array($op,['beat','blur','input','packing','correction'],true)) officeFail(400);

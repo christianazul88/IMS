@@ -92,7 +92,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(panel.hidden){root.classList.remove('lo-full');if(document.fullscreenElement===root)document.exitFullscreen();}
     if(!panel.hidden&&!engine&&!loading){
       loading=true;
-      try{const mod=await import(new URL('map.js',client.base));engine=await mod.createOffice(canvas,locate);}
+      try{const mod=await import(new URL('map.js?v=2',client.base));engine=await mod.createOffice(canvas,locate);}
       catch{btn('map').hidden=true;btn('mode').hidden=true;btn('detail').textContent='Map unavailable. Use the staff list.';}
       finally{loading=false;}
     }

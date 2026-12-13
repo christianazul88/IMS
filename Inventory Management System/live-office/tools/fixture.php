@@ -26,9 +26,12 @@ foreach(['users','user_position','warehouse'] as $table)$conn->query("DELETE FRO
 if ($conn->query("SHOW TABLES LIKE 'office_sessions'")->num_rows) $conn->query('DELETE FROM office_sessions');
 $conn->query("INSERT INTO user_position VALUES('boss','Supervisor','view_live_office'),('staff','Clerk','')");
 $conn->query("INSERT INTO warehouse VALUES('A','Main'),('B','Remote')");
-for ($i=0;$i<=31;$i++){
+for ($i=0;$i<=32;$i++){
     $conn->prepare("INSERT INTO users VALUES(?,?,?,?,?,'1','false')")->execute([hash('sha256',"fixture$i"),$i===0?'Manager':($i===1?'Maria':"Staff$i"),'Test',$i===0?'boss':'staff',$i===31?'B':'A']);
 }
+// Cover both historical blank statuses and explicit activation.
+$conn->query("UPDATE users SET status='' WHERE user_position='boss' OR user_fname='Maria'");
+$conn->query("UPDATE users SET status='0' WHERE user_fname='Staff32'");
 file_put_contents("$dest/index.php",<<<'PHP'
 <?php
 if (PHP_SAPI!=='cli-server'||$_SERVER['REMOTE_ADDR']!=='127.0.0.1')exit;

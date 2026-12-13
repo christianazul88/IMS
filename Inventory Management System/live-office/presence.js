@@ -12,7 +12,7 @@
   const wh = document.querySelector('#ims-dashboard')?.dataset.warehouse || script.dataset.wh;
   const active = () => !document.hidden && document.hasFocus();
   const channel = typeof BroadcastChannel==='function' ? new BroadcastChannel('ims-office') : null;
-  let generation=0, seq=0, epoch=0, lastInput=0, pending=false, disabled=false;
+  let generation=0, lease=0, seq=0, epoch=0, lastInput=0, pending=false, disabled=false;
   async function api(payload) {
     const res=await fetch(endpoint,{method:'POST',cache:'no-store',keepalive:payload.op==='blur',
       headers:{'Content-Type':'application/json','X-Office-CSRF':script.dataset.token},
@@ -48,21 +48,25 @@
   async function send(op) {
     if(disabled)return;
     const version=epoch;
-    const packet={op,tab,seq:++seq,generation,module,warehouse:wh};
+    const packet={op,tab,seq:++seq,generation:op==='alive'?lease:generation,module,warehouse:wh};
     if(op==='claim'&&previous){packet.previous=previous;previous='';}
     try {
       const result=await api(packet);
-      if(version!==epoch)return;
+      if(op==='claim')lease=Math.max(lease,result.generation);
+      if(version!==epoch){
+        if(op==='claim'&&!active())api({...packet,op:'blur',seq:++seq,generation:result.generation}).catch(()=>{});
+        return;
+      }
       if(op==='claim') {
         generation=result.generation;
         if(!active()){blur();return;}
         channel?.postMessage({tab,generation});
       }
-      label(generation?'Visible':'Away');
+      label(active()&&generation?'Visible':'Away');
     } catch(e) {
       if(version!==epoch)return;
       if(e.status===401||e.status===403)disabled=true;
-      if(e.status===409)generation=0;
+      if(e.status===409&&op!=='alive')generation=0;
       label(e.status===409?'Away':'Offline');
     }
   }
@@ -91,7 +95,8 @@
     lastInput=Date.now();
     if(generation)send('input');else focus();
   },{passive:true});
-  setInterval(()=>{if(active()&&generation)send('beat');},15000);
+  // A background page can keep its lease alive, but cannot claim focus or move the avatar.
+  setInterval(()=>{if(active()&&generation)send('beat');else if(lease)send('alive');else if(active())focus();},15000);
   addEventListener('online',()=>{if(active()){generation=0;focus();}});
   focus();
 

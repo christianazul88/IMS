@@ -1,8 +1,8 @@
 // Build a self-contained offline preview outside the web root.
 const fs=require('fs'),path=require('path');
 const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
-const map=read('map.js').replace(/^import .*$/m,'').replace(/const floor=.*/, 'const floor='+read('floor.json').trim()+';');
-const widget=read('widget.js').replace('await import(new URL(\'map.js\',client.base))','{createOffice}');
+const map=read('map.js').replace(/^import .*$/gm,'').replace(/const floor=.*/, 'const floor='+read('floor.json').trim()+';');
+const widget=read('widget.js').replace('await import(new URL(\'map.js?v=2\',client.base))','{createOffice}');
 const out=process.argv[2];
 if(!out||!path.isAbsolute(out))throw Error('Provide an absolute output path');
 const html=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -11,6 +11,7 @@ const html=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="vie
 ${read('widget.php').split('?>')[1].split('<script')[0].replace(/<link[^>]+>/,'')}
 <script type="module">
 ${read('art.js')}
+${read('isometric.js')}
 ${map}
 const steps=[['Reception','dashboard',''],['Dispatch','Outbound-logs',''],['Dispatch','Outbound-form','Scanned'],['Dispatch','Outbound-form','Packing'],['Inventory','Inventory-stock',''],['Dispatch','Outbound-form',''],['Dispatch','Outbound-form','Dispatched'],['Signed out','','']];
 const names=['Maya','Anton','Tala','Nico','Bea','Pia','Noel','Ivy','Lina','Jo','Luz','Gio'];

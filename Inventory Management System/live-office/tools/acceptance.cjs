@@ -29,6 +29,7 @@ async function test(){
     console.log('Session timestamp unchanged and destroyed session rejected');
   }
   assert.equal(await maria.post({op:'list'}),403);
+  assert.equal(await (await login(32)).post({op:'claim',module:'dashboard',tab:'f'.repeat(32),seq:1}),403);
   assert.equal((await fetch(base+'live-office/api.php',{method:'POST'})).status,403);
   const claim=(module,seq=1,tab='a'.repeat(32))=>({op:'claim',module,seq,tab});
   await other.post(claim('dashboard'));
@@ -69,6 +70,15 @@ async function test(){
   await a.post(claim('dashboard',5));
   assert.equal(await a.post({...claim('Outbound-form',6),op:'blur',generation:ga.generation}),409);
   await show('Reception');
+  const idleTab='c'.repeat(32),idle=await a.post(claim('Inventory-stock',1,idleTab));
+  await a.post({op:'blur',tab:idleTab,seq:2,generation:idle.generation});
+  await a.post({op:'alive',tab:idleTab,seq:3,generation:idle.generation});
+  assert.equal((await get()).room,'Inventory');
+  assert.equal((await get()).status,'Away');
+  await a.post(claim('Outbound-logs',1,'d'.repeat(32)));
+  await a.post({op:'alive',tab:idleTab,seq:4,generation:idle.generation});
+  assert.equal((await get()).room,'Dispatch');
+  console.log('Background lease stays Away and cannot steal the active department');
   for(const user of [a,b])await fetch(base+'?logout=1',{headers:user.headers});
   const routes=['dashboard','Inventory-stock','Outbound-logs','PO-logs','Inbound-logs','Create-Return','Audit','Users','Finance','Product-list','Create-stock-transfer','Unique-Barcodes'];
   for(let i=1;i<=30;i++)await (await login(i)).post(claim(routes[i%routes.length]));
@@ -83,7 +93,20 @@ async function test(){
     await page.waitForFunction(()=>document.querySelectorAll('[data-list] button').length>=30);
     await page.waitForFunction(()=>document.querySelector('canvas').getContext('2d').getImageData(10,10,1,1).data[3]>0);
     const stats=await page.evaluate(async()=>{
-      const {navigation}=await import('/live-office/map.js');
+      const {sprites}=await import('/live-office/art.js');
+      const avatars=Array.from({length:100},(_,i)=>sprites({id:i.toString(16).padStart(24,'0'),avatar:[0,0,0]}).toDataURL());
+      if(new Set(avatars).size!==100)throw Error('Matching outfit choices must retain distinct identities');
+      const {navigation,createOffice}=await import('/live-office/map.js');
+      const probe=document.createElement('canvas');probe.width=1280;probe.height=820;
+      const engine=await createOffice(probe,()=>{});
+      const crowd=Array.from({length:80},(_,i)=>({id:i.toString(16).padStart(24,'0'),name:'Person '+i,room:'Inventory',module:'Inventory-stock',status:'Active',action:'',avatar:[0,0,0]}));
+      engine.update(crowd);
+      if(crowd.some(r=>!engine.select(r.id)))throw Error('Crowded room dropped a user');
+      const before=engine.select(crowd[0].id);
+      engine.update(crowd.map((r,i)=>i===0?{...r,room:'Dispatch'}:r));engine.pause(false);
+      await new Promise(resolve=>setTimeout(resolve,500));
+      const after=engine.select(crowd[0].id);engine.pause(true);
+      if(before.x===after.x&&before.y===after.y)throw Error('Character did not walk after changing department');
       const map=await(await fetch('/live-office/floor.json')).json();
       const {spots,path}=navigation(Object.fromEntries(map.layers.map(l=>[l.name,l.objects])));
       for(const end of Object.values(spots).flat())path(spots.Reception[0],end);
